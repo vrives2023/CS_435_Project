@@ -543,7 +543,7 @@ void printResults() {
   Serial.print("Right pulse output: ");
   Serial.println(rightOutput, 2);
 
-  Serial.println("Physical haptic output disabled");
+  Serial.println("Haptic output commands calculated");
 }
 
 // ---------------- SETUP ----------------
