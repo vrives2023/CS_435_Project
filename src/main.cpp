@@ -153,11 +153,25 @@ bool stopHapticDriver(uint8_t channel) {
 
 // Keep both actuators disabled until we verify
 // their electrical specifications and driver settings.
+extern float leftOutput;
+extern float rightOutput;
+
 void updatePhysicalHaptics() {
 
-  // Physical vibration is intentionally disabled.
-  // leftOutput and rightOutput contain the requested
-  // vibration levels for future hardware integration.
+  // Convert the calculated intensity into a small
+  // vibration command for initial testing.
+  uint8_t leftValue = (uint8_t)(leftOutput * 15);
+  uint8_t rightValue = (uint8_t)(rightOutput * 15);
+
+  // Send vibration commands to the left actuator.
+  if (driverConnected[0]) {
+    writeDriverRegister(0, RTP_REGISTER, leftValue);
+  }
+
+  // Send vibration commands to the right actuator.
+  if (driverConnected[1]) {
+    writeDriverRegister(1, RTP_REGISTER, rightValue);
+  }
 }
 
 // ---------------- DISTANCE MEASUREMENT ----------------
