@@ -118,6 +118,48 @@ bool checkHapticDriver(uint8_t channel) {
   return Wire.endTransmission() == 0;
 }
 
+
+// ---------------- HAPTIC DRIVER CONTROL ----------------
+
+// DRV2605L register addresses.
+const uint8_t MODE_REGISTER = 0x01;
+const uint8_t RTP_REGISTER = 0x02;
+
+// Write a value to a specific haptic driver register.
+// The multiplexer lets us select either actuator.
+bool writeDriverRegister(uint8_t channel,
+                         uint8_t reg,
+                         uint8_t value) {
+
+  if (channel > 1 || !selectMuxPort(channel)) {
+    return false;
+  }
+
+  Wire.beginTransmission(DRV);
+  Wire.write(reg);
+  Wire.write(value);
+
+  return Wire.endTransmission() == 0;
+}
+
+// Put the selected driver into standby mode.
+// This prevents the actuator from being driven.
+bool stopHapticDriver(uint8_t channel) {
+
+  return writeDriverRegister(
+    channel, MODE_REGISTER, 0x40
+  );
+}
+
+// Keep both actuators disabled until we verify
+// their electrical specifications and driver settings.
+void updatePhysicalHaptics() {
+
+  // Physical vibration is intentionally disabled.
+  // leftOutput and rightOutput contain the requested
+  // vibration levels for future hardware integration.
+}
+
 // ---------------- DISTANCE MEASUREMENT ----------------
 
 // This function sends out an ultrasonic pulse
@@ -299,6 +341,115 @@ void updateHapticFeedback() {
   // we verify the driver settings and voltage limits.
 }
 
+// ---------------- TEST MODE ----------------
+
+// Set this to false when we connect the real sensors.
+const bool TEST_MODE = true;
+
+// Simulated distances for testing different obstacles.
+const long testDistances[][6] = {
+  {120, 120, 120, 120, 120, 120},
+  {20, 25, 120, 120, 120, 120},
+  {120, 120, 45, 50, 120, 120},
+  {120, 120, 120, 120, 75, 80},
+  {20, 25, 40, 45, 15, 20}
+};
+
+const char* testNames[] = {
+  "No nearby obstacles",
+  "Left obstacle",
+  "Center obstacle",
+  "Right obstacle",
+  "Multiple obstacles"
+};
+
+int testScenario = 0;
+unsigned long lastTestTime = 0;
+const unsigned long TEST_INTERVAL = 5000;
+
+// Change the simulated obstacle every 5 seconds.
+void updateTestSensors() {
+
+  if (millis() - lastTestTime >= TEST_INTERVAL) {
+    lastTestTime = millis();
+    testScenario = (testScenario + 1) % 5;
+  }
+
+  for (int i = 0; i < NUM_SENSORS; i++) {
+    sensorDistances[i] = testDistances[testScenario][i];
+  }
+
+  scanComplete = true;
+}
+
+// ---------------- VIBRATION PATTERNS ----------------
+
+float leftOutput = 0.0;
+float rightOutput = 0.0;
+
+// Calculate the time between vibration pulses.
+// Closer obstacles produce faster pulses.
+unsigned long getPulseInterval(long distance) {
+
+  if (distance <= 0 || distance >= DETECTION_RANGE) {
+    return 0;
+  }
+
+  if (distance < 30) {
+    return 150;
+  }
+
+  if (distance < 60) {
+    return 350;
+  }
+
+  return 700;
+}
+
+// Determine if the actuator should currently be
+// vibrating or waiting for the next pulse.
+float calculatePulse(long distance, float intensity) {
+
+  unsigned long interval = getPulseInterval(distance);
+
+  if (interval == 0 || intensity <= 0) {
+    return 0.0;
+  }
+
+  // Vibrate during the first half of each cycle.
+  if (millis() % interval < interval / 2) {
+    return intensity;
+  }
+
+  return 0.0;
+}
+
+// Calculate independent vibration patterns
+// for the left and right actuators.
+void updateVibrationPatterns() {
+
+  long leftClosest = getClosestDistance(
+    leftDistance, centerDistance
+  );
+
+  long rightClosest = getClosestDistance(
+    rightDistance, centerDistance
+  );
+
+  leftOutput = calculatePulse(
+    leftClosest, leftIntensity
+  );
+
+  rightOutput = calculatePulse(
+    rightClosest, rightIntensity
+  );
+
+  // These values are ready to be sent to the drivers.
+  // Physical output remains disabled until hardware
+  // specifications and safe drive limits are verified.
+}
+
+
 // ---------------- SERIAL MONITOR ----------------
 
 // Display our results so we can test each part
@@ -367,10 +518,22 @@ void printResults() {
   Serial.print("Sensitivity: ");
   Serial.println(mappedVal);
 
+  if (TEST_MODE) {
+    Serial.print("Test scenario: ");
+    Serial.println(testNames[testScenario]);
+  }
+
+  Serial.print("Left pulse output: ");
+  Serial.println(leftOutput, 2);
+
+  Serial.print("Right pulse output: ");
+  Serial.println(rightOutput, 2);
+
   Serial.println("Physical haptic output disabled");
 }
 
 // ---------------- SETUP ----------------
+
 
 void setup() {
 
@@ -425,7 +588,17 @@ void loop() {
   updateSensitivity();
 
   // Read the next ultrasonic sensor when it is time.
-  updateSensors();
+  if (TEST_MODE) {
+
+    // Use simulated readings and medium sensitivity.
+    mappedVal = 1.0;
+    updateTestSensors();
+
+  } else {
+
+    // Read the actual ultrasonic sensors.
+    updateSensors();
+  }
 
   // Wait until we have completed our first full scan.
   if (!scanComplete) {
@@ -437,6 +610,12 @@ void loop() {
 
   // Calculate the requested vibration feedback.
   updateHapticFeedback();
+
+  // Calculate the vibration pulse for each actuator.
+  updateVibrationPatterns();
+
+  // Handle physical haptic output.
+  updatePhysicalHaptics();
 
   // Display the results for testing.
   printResults();
