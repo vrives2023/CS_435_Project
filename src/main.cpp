@@ -16,11 +16,11 @@ const int NUM_SENSORS = 6;
 // Sensors 2 and 3 = Center
 // Sensors 4 and 5 = Right
 const int trigPins[NUM_SENSORS] = {
-  PA5, PA11, PA12, PA6, PA7, PB12
+  PB13, PB14, PB15, PB1, PB2, PB12
 };
 
 const int echoPins[NUM_SENSORS] = {
-  PC9, PC8, PB8, PC6, PB9, PC5
+  PB5, PB4, PB10, PA8, PA9, PA7
 };
 
 // Potentiometer controls vibration intensity.
