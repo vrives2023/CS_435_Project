@@ -156,23 +156,67 @@ bool stopHapticDriver(uint8_t channel) {
 extern float leftOutput;
 extern float rightOutput;
 
+
+bool initializeHapticDriver(uint8_t channel) {
+
+  if (!checkHapticDriver(channel)) {
+    return false;
+  }
+
+  // Wake up the driver and clear the output.
+  if (!writeDriverRegister(channel, 0x01, 0x00))
+    return false;
+
+  delay(2);
+
+  return
+    writeDriverRegister(channel, 0x02, 0x00) &&
+    writeDriverRegister(channel, 0x1A, 0x80) &&
+    writeDriverRegister(channel, 0x17, 0x20) &&
+    writeDriverRegister(channel, 0x1D, 0x09) &&
+    writeDriverRegister(channel, 0x20, 107) &&
+    writeDriverRegister(channel, 0x01, 0x05);
+}
+
+// Start with physical output locked for safety.
+// Enable only after electrical bench verification.
+const bool ENABLE_ACTUATORS = false;
+
+extern float leftOutput;
+extern float rightOutput;
+
 void updatePhysicalHaptics() {
 
-  // Convert the calculated intensity into a small
-  // vibration command for initial testing.
-  uint8_t leftValue = (uint8_t)(leftOutput * 15);
-  uint8_t rightValue = (uint8_t)(rightOutput * 15);
+  // Keep the initial vibration commands low.
+  const uint8_t MAX_OUTPUT = 15;
 
-  // Send vibration commands to the left actuator.
+  uint8_t leftValue = ENABLE_ACTUATORS
+    ? (uint8_t)(constrain(leftOutput, 0.0f, 1.0f)
+                * MAX_OUTPUT)
+    : 0;
+
+  uint8_t rightValue = ENABLE_ACTUATORS
+    ? (uint8_t)(constrain(rightOutput, 0.0f, 1.0f)
+                * MAX_OUTPUT)
+    : 0;
+
   if (driverConnected[0]) {
-    writeDriverRegister(0, RTP_REGISTER, leftValue);
+    if (!writeDriverRegister(0, RTP_REGISTER, leftValue)) {
+      Serial.println("Left driver communication failed");
+      stopHapticDriver(0);
+      driverConnected[0] = false;
+    }
   }
 
-  // Send vibration commands to the right actuator.
   if (driverConnected[1]) {
-    writeDriverRegister(1, RTP_REGISTER, rightValue);
+    if (!writeDriverRegister(1, RTP_REGISTER, rightValue)) {
+      Serial.println("Right driver communication failed");
+      stopHapticDriver(1);
+      driverConnected[1] = false;
+    }
   }
 }
+
 
 // ---------------- DISTANCE MEASUREMENT ----------------
 
@@ -537,13 +581,22 @@ void printResults() {
     Serial.println(testNames[testScenario]);
   }
 
+  Serial.print("Left driver: ");
+  Serial.println(driverConnected[0] ? "Ready" : "Not detected");
+
+  Serial.print("Right driver: ");
+  Serial.println(driverConnected[1] ? "Ready" : "Not detected");
+
+  Serial.print("Physical output: ");
+  Serial.println(ENABLE_ACTUATORS ? "Enabled" : "Locked");
+
   Serial.print("Left pulse output: ");
   Serial.println(leftOutput, 2);
 
   Serial.print("Right pulse output: ");
   Serial.println(rightOutput, 2);
 
-  Serial.println("Haptic output commands calculated");
+  
 }
 
 // ---------------- SETUP ----------------
@@ -575,7 +628,7 @@ void setup() {
   // We are only checking communication for now.
   for (int i = 0; i < 2; i++) {
 
-    driverConnected[i] = checkHapticDriver(i);
+    driverConnected[i] = initializeHapticDriver(i);
 
     Serial.print("Haptic driver ");
     Serial.print(i);
