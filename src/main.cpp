@@ -188,7 +188,7 @@ bool initializeHapticDriver(uint8_t channel) {
 
 // Start with physical output locked for safety.
 // Enable only after electrical bench verification.
-const bool ENABLE_ACTUATORS = false;
+const bool ENABLE_ACTUATORS = true;
 
 
 
