@@ -28,6 +28,7 @@ const int analogPin = A1;
 
 // Each LED represents a different intensity level.
 const int ledPins[4] = {5, 6, 7, 8};
+const bool ENABLE_LEDS = false;
 
 // ---------------- I2C ADDRESSES ----------------
 
@@ -91,31 +92,38 @@ const unsigned long PRINT_INTERVAL = 500;
 // to the haptic driver we want to communicate with.
 bool selectMuxPort(uint8_t port) {
 
-  if (port > 7) {
+  if (port > 7) return false;
+
+  Wire.beginTransmission(MUX_ADDR);
+  Wire.write((uint8_t)(1 << port));
+
+  uint8_t status = Wire.endTransmission();
+
+  if (status != 0) {
+    Serial.print("MUX channel ");
+    Serial.print(port);
+    Serial.print(" failed. Status: ");
+    Serial.println(status);
     return false;
   }
 
-  Wire.beginTransmission(MUX_ADDR);
-
-  // Shift a bit to select one of the 8 channels.
-  Wire.write((uint8_t)(1 << port));
-
-  return Wire.endTransmission() == 0;
+  return true;
 }
 
 // Check if the haptic driver is actually responding.
 bool checkHapticDriver(uint8_t channel) {
 
-  // If the multiplexer does not respond,
-  // we cannot communicate with the correct driver.
-  if (!selectMuxPort(channel)) {
-    return false;
-  }
+  if (!selectMuxPort(channel)) return false;
 
   Wire.beginTransmission(DRV);
+  uint8_t status = Wire.endTransmission();
 
-  // A value of 0 means communication was successful.
-  return Wire.endTransmission() == 0;
+  Serial.print("Driver channel ");
+  Serial.print(channel);
+  Serial.print(" I2C status: ");
+  Serial.println(status);
+
+  return status == 0;
 }
 
 
@@ -182,37 +190,64 @@ bool initializeHapticDriver(uint8_t channel) {
 // Enable only after electrical bench verification.
 const bool ENABLE_ACTUATORS = false;
 
-extern float leftOutput;
-extern float rightOutput;
+
+
 
 void updatePhysicalHaptics() {
 
-  // Keep the initial vibration commands low.
+  static unsigned long lastRetry[2] = {0, 0};
+  static int lastValue[2] = {-1, -1};
+
   const uint8_t MAX_OUTPUT = 15;
 
-  uint8_t leftValue = ENABLE_ACTUATORS
-    ? (uint8_t)(constrain(leftOutput, 0.0f, 1.0f)
-                * MAX_OUTPUT)
-    : 0;
+  float outputs[2] = {leftOutput, rightOutput};
 
-  uint8_t rightValue = ENABLE_ACTUATORS
-    ? (uint8_t)(constrain(rightOutput, 0.0f, 1.0f)
-                * MAX_OUTPUT)
-    : 0;
+  for (uint8_t channel = 0; channel < 2; channel++) {
 
-  if (driverConnected[0]) {
-    if (!writeDriverRegister(0, RTP_REGISTER, leftValue)) {
-      Serial.println("Left driver communication failed");
-      stopHapticDriver(0);
-      driverConnected[0] = false;
+    // Retry communication if a driver was disconnected.
+    if (!driverConnected[channel]) {
+
+      if (millis() - lastRetry[channel] >= 5000) {
+
+        lastRetry[channel] = millis();
+
+        driverConnected[channel] =
+          initializeHapticDriver(channel);
+
+        lastValue[channel] = -1;
+
+        Serial.print("Driver reconnect channel ");
+        Serial.print(channel);
+        Serial.println(driverConnected[channel]
+          ? " successful" : " failed");
+      }
+
+      continue;
     }
-  }
 
-  if (driverConnected[1]) {
-    if (!writeDriverRegister(1, RTP_REGISTER, rightValue)) {
-      Serial.println("Right driver communication failed");
-      stopHapticDriver(1);
-      driverConnected[1] = false;
+    uint8_t value = ENABLE_ACTUATORS
+      ? (uint8_t)(constrain(outputs[channel],
+                            0.0f, 1.0f) * MAX_OUTPUT)
+      : 0;
+
+    // Only transmit when the output changes.
+    if (value == lastValue[channel]) continue;
+
+    if (writeDriverRegister(channel,
+                            RTP_REGISTER, value)) {
+
+      lastValue[channel] = value;
+
+    } else {
+
+      Serial.print("Driver communication lost: ");
+      Serial.println(channel);
+
+      stopHapticDriver(channel);
+
+      driverConnected[channel] = false;
+      lastValue[channel] = -1;
+      lastRetry[channel] = millis();
     }
   }
 }
@@ -335,7 +370,7 @@ void updateSensitivity() {
 
   // Only turn on the LED that matches
   // the current sensitivity level.
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; ENABLE_LEDS && i < 4; i++) {
     digitalWrite(
       ledPins[i],
       i == sensitivityLevel ? HIGH : LOW
@@ -402,7 +437,7 @@ void updateHapticFeedback() {
 // ---------------- TEST MODE ----------------
 
 // Set this to false when we connect the real sensors.
-const bool TEST_MODE = true;
+const bool TEST_MODE = false;
 
 // Simulated distances for testing different obstacles.
 const long testDistances[][6] = {
@@ -573,6 +608,8 @@ void printResults() {
   Serial.print("Right intensity: ");
   Serial.println(rightIntensity, 2);
 
+  Serial.print("Potentiometer: ");
+  Serial.println(potVal);
   Serial.print("Sensitivity: ");
   Serial.println(mappedVal);
 
@@ -602,11 +639,42 @@ void printResults() {
 // ---------------- SETUP ----------------
 
 
+
+void scanI2C() {
+
+  Serial.println("Scanning I2C bus...");
+
+  int devices = 0;
+
+  for (int address = 8; address < 120; address++) {
+
+    Wire.beginTransmission(address);
+    uint8_t status = Wire.endTransmission();
+
+    if (status == 0) {
+      Serial.print("Device found at 0x");
+      Serial.println(address, HEX);
+      devices++;
+    }
+  }
+
+  if (devices == 0) {
+    Serial.println("No I2C devices detected");
+  }
+
+  Serial.println("I2C scan complete");
+}
+
 void setup() {
 
   // Start serial and I2C communication.
   Serial.begin(115200);
+  Wire.setSDA(PB9);
+  Wire.setSCL(PB8);
   Wire.begin();
+  Wire.setClock(100000);
+  delay(1000);
+  scanI2C();
 
   // Use a 10-bit ADC reading from 0 to 1023.
   analogReadResolution(10);
@@ -619,7 +687,7 @@ void setup() {
   }
 
   // Set up the 4 sensitivity LEDs.
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; ENABLE_LEDS && i < 4; i++) {
     pinMode(ledPins[i], OUTPUT);
     digitalWrite(ledPins[i], LOW);
   }
