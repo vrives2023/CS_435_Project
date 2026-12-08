@@ -91,6 +91,93 @@ void testHapticDrivers() {
   Wire.endTransmission();
 }
 
+
+// Write a command to the selected haptic driver
+bool writeHaptic(uint8_t reg, uint8_t value) {
+  Wire.beginTransmission(DRV_ADDR);
+  Wire.write(reg);
+  Wire.write(value);
+
+  uint8_t status = Wire.endTransmission();
+
+  if (status != 0) {
+    Serial.print("Driver write failed: ");
+    Serial.println(status);
+    return false;
+  }
+
+  return true;
+}
+
+// Stop the actuator and put the driver in standby
+bool stopActuator() {
+  bool zero = writeHaptic(0x02, 0x00);
+  bool standby = writeHaptic(0x01, 0x40);
+  return zero && standby;
+}
+
+// Configure the driver for the TacHammer LF
+bool configureActuator() {
+  if (!writeHaptic(0x01, 0x00)) return false;
+  delay(5);
+
+  return writeHaptic(0x02, 0x00) &&
+         writeHaptic(0x1A, 0x80) &&
+         writeHaptic(0x1D, 0x01) &&
+         writeHaptic(0x17, 0x20) &&
+         writeHaptic(0x20, 107) &&
+         writeHaptic(0x01, 0x05);
+}
+
+// Test one actuator at a time
+bool testActuator(uint8_t channel) {
+  Serial.println(channel == 0 ?
+    "Testing LEFT actuator" :
+    "Testing RIGHT actuator");
+
+  if (!selectChannel(channel) ||
+      checkDevice(DRV_ADDR) != 0) {
+    Serial.println("Driver unavailable. Skipping.");
+    return true;
+  }
+
+  if (!configureActuator()) {
+    Serial.println("Configuration failed.");
+    return stopActuator();
+  }
+
+  // Send a short, low-amplitude vibration command
+  if (!writeHaptic(0x02, 0x40)) {
+    return stopActuator();
+  }
+
+  Serial.println("Vibration command ON");
+  delay(200);
+
+  if (!stopActuator()) {
+    Serial.println("STOP FAILED - DISCONNECT POWER");
+    return false;
+  }
+
+  Serial.println("Vibration command OFF");
+  delay(1000);
+  return true;
+}
+
+// Test both actuators independently
+void testBothActuators() {
+  Serial.println("--- PHYSICAL ACTUATOR TEST ---");
+
+  if (!testActuator(0) || !testActuator(1)) {
+    Serial.println("Test aborted. Disconnect power.");
+    while (true) {
+      delay(1000);
+    }
+  }
+
+  Serial.println("Actuator test commands completed.");
+}
+
 void setup() {
   Serial.begin(115200);
 
@@ -114,6 +201,14 @@ void setup() {
 }
 
 void loop() {
+  if (Serial.available()) {
+    char command = Serial.read();
+
+    if (command == 't') {
+      testBothActuators();
+    }
+  }
+
   static unsigned long lastTest = 0;
 
   if (millis() - lastTest >= 5000) {
